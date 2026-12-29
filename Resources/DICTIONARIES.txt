@@ -1,0 +1,26 @@
+点格九键离线扩展词库 0.4.16
+
+extended.dgx 由 Tools/extend_dictionary.py 生成。仅使用筛选出的词条和读音。已合并重复词、规范化拼音、调整频次并转换为基于基础字表的九键索引。另补充常用口语、数字产品和输入法相关词汇。全部数据随应用本地读取。
+
+• THUOCL 清华大学开放中文词库，THUNLP，MIT
+  https://github.com/thunlp/THUOCL/tree/a30ce79d895d01ab5132a5c74c29703ff7efb4cc
+  使用 IT、成语、地名、食品、财经、汽车、动物、法律、医学和历史名人分表。未使用诗词分表。
+  韩世依、张钰晖、马云山、涂存超、郭志芃、刘知远、孙茂松，THUOCL：清华大学开放中文词库，2016。
+  许可见 THUOCL-LICENSE.txt。
+
+• Rime 袖珍简化字拼音，Apache License 2.0
+  https://github.com/rime/rime-pinyin-simp/tree/615f87326eb3a03bc529c1e0c63b2f6bd30fa456
+  pinyin_simp.dict.yaml 源自 Android 开源项目 PinyinIME。此应用使用经筛选、调频、转码的修改版词条。
+  许可见 rime-pinyin-simp-LICENSE.txt。
+
+• phrase-pinyin-data 0.20.1，mozillazg，MIT
+  https://github.com/mozillazg/phrase-pinyin-data/tree/99b9fa87503f6598c94dd7c083c170b71675410b
+  large_pinyin.txt 的来源说明见上游 README。许可见 phrase-pinyin-data-LICENSE.txt。
+
+• jieba 0.42.1，MIT，使用 dict.txt 的词频数据
+  https://github.com/fxsjy/jieba
+  许可见 jieba-LICENSE.txt。
+
+• pypinyin 0.55.0，MIT，用于缺少注音的词条
+  https://github.com/mozillazg/python-pinyin
+  许可见 pypinyin-LICENSE.txt。
