@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-FileCopyrightText: 2026 zhzipu
+# SPDX-License-Identifier: MIT OR Apache-2.0
 # A local build identity only. No system trust changes and no private key in the project.
 set -euo pipefail
 umask 077

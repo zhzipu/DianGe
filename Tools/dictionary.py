@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 zhzipu
+# SPDX-License-Identifier: MIT OR Apache-2.0
 """Generate the bundled offline T9 table with jieba 0.42.1 and pypinyin 0.55.0."""
 from pathlib import Path
 import re

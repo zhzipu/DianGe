@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 zhzipu
+# SPDX-License-Identifier: MIT OR Apache-2.0
 """Rebuild the offline extension without renumbering any words.tsv rows."""
 from collections import Counter
 from hashlib import sha256

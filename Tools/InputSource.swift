@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 zhzipu
+// SPDX-License-Identifier: MIT OR Apache-2.0
 import Carbon
 import Foundation
 

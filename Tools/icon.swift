@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 zhzipu
+// SPDX-License-Identifier: MIT OR Apache-2.0
 import AppKit
 let output = URL(fileURLWithPath:".build/Pad.iconset")
 try FileManager.default.createDirectory(at:output,withIntermediateDirectories:true)

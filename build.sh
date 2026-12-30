@@ -21,6 +21,8 @@ package() {
   mkdir -p "$app"/{MacOS,Resources}
   cp .build/DianGe "$app/MacOS/DianGe"
   cp Resources/* Tests/typing.html .build/Pad.icns "$app/Resources/"
+  cp LICENSE "$app/Resources/"
+  ditto LICENSES "$app/Resources/LICENSES"
   rm -f "$app/Resources/DianGe.png"
   cat > "$app/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -74,7 +76,7 @@ else
   # Keep the packaging copy out of Spotlight and the app picker.
   package "$out/点格九键" local.inputmethod.DianGe 点格九键
   rm -f "$out"/{点格九键,点格试写}.app/Contents/Resources/DianGe.png
-  for item in 点格试写.app 安装点格九键.command README.md LICENSE .build/InputSource; do
+  for item in 点格试写.app 安装点格九键.command README.md LICENSE LICENSES .build/InputSource; do
     ditto "$item" "$out/${item##*/}"
   done
   ditto -c -k --keepParent "$out" 点格Demo.zip

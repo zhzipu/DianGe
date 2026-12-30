@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 zhzipu
+# SPDX-License-Identifier: MIT OR Apache-2.0
 """Build Resources/emoji.tsv from Unicode emoji-test.txt version 16.0."""
 from pathlib import Path
 import sys

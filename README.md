@@ -2,6 +2,8 @@
 
 点格九键是为 macOS 触屏环境设计的悬浮中文输入法。它使用 Swift、AppKit 和 InputMethodKit 实现，支持九宫格拼音、全键盘拼音和英文输入。拼音转换、个人词频与短语联想都在本机运行。
 
+输入法主体采用 MITNC-1.1。独立工具和测试可任选 MIT 或 Apache-2.0，详见[许可证](#许可证)。
+
 | 九宫格拼音 | 滚动选词 |
 | :---: | :---: |
 | ![九宫格输入你好](预览/输入中.png) | ![展开候选词列表](预览/更多候选.png) |
@@ -129,6 +131,11 @@ PYTHONPATH=.build/deps python3 Tools/extend_dictionary.py
 
 ## 许可证
 
-点格九键的原创代码及文档采用 [MIT + No Capture License 1.1](LICENSE)（`LicenseRef-MITNC-1.1`）。这是[源码可见许可](https://github.com/the-shop/mitnc/tree/v1.1)，对适用主体有特定限制，不属于 OSI 定义的开源许可。使用及再分发条件以许可证原文为准。
+| 范围 | 适用许可 |
+| --- | --- |
+| 输入法及试写版的原创代码（`Sources/`）、文档、构建和安装脚本 | [MIT + No Capture 1.1](LICENSE)（`LicenseRef-MITNC-1.1`） |
+| `Tools/` 和 `Tests/` 下标有 `MIT OR Apache-2.0` 的独立文件 | 任选 [MIT](LICENSES/MIT.txt) 或 [Apache-2.0](LICENSES/Apache-2.0.txt) |
+
+[MITNC-1.1](https://github.com/the-shop/mitnc/tree/v1.1) 是对适用主体有限制的源码可见许可，不属于 OSI 定义的开源许可。测试引用或编译的 `Sources/` 代码仍遵循 MITNC-1.1。工具及测试在发布包中的许可范围见[组件许可说明](LICENSES/README.md)。
 
 第三方词库和表情数据沿用各自的许可。词库来源、处理方式和许可证文件见 [DICTIONARIES.txt](Resources/DICTIONARIES.txt)，表情数据许可见 [Unicode License v3](Resources/LICENSE-Unicode.txt)。

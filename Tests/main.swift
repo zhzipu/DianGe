@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 zhzipu
+// SPDX-License-Identifier: MIT OR Apache-2.0
 import Foundation
 let lexicon = try Lexicon(file: URL(fileURLWithPath: "Resources/words.tsv"))
 // A single indexed word, not just an on-the-fly segmentation.
