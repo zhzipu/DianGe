@@ -7,7 +7,7 @@ if [[ ! -e .build/Pad.icns || ! -e .build/DianGeMenuTemplate.pdf || Tools/icon.s
   iconutil -c icns .build/Pad.iconset -o .build/Pad.icns
 fi
 if [[ "${1:-}" == check ]]; then
-  swiftc -O Sources/Engine.swift Tests/main.swift -o .build/test
+  swiftc -O Sources/Engine.swift Sources/English.swift Tests/main.swift -o .build/test
   .build/test
   swiftc -parse-as-library Tests/BackspaceClient.swift Sources/ReturnKey.swift -o .build/test-backspace
   .build/test-backspace
@@ -36,8 +36,8 @@ package() {
 <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
 <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.4.24</string>
-<key>CFBundleVersion</key><string>30</string>
+<key>CFBundleShortVersionString</key><string>0.4.30</string>
+<key>CFBundleVersion</key><string>36</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 <key>NSHighResolutionCapable</key><true/>
 EOF

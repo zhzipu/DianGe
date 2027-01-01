@@ -167,6 +167,7 @@ private class Key: NSButton {
     override func mouseExited(with event: NSEvent) { hovered = false; needsDisplay = true }
     var upper = ""
     var languageBadge = false
+    var confirmsEnglish = false
     var secondary:(()->Void)?
     // Keep tracking the finger while candidates are visible so a rejected
     // swipe or hold cannot become a tap (especially on the space key).
@@ -560,14 +561,23 @@ final class PadPanel: NSPanel {
     fileprivate var fingerOrigin = NSPoint.zero
     private var fingerEnd = NSPoint.zero
     private var liftTime = -1.0
+    private var confirmedArea = NSRect.zero
+    private var confirmedAt = -1.0
     fileprivate func endTouch(at point:NSPoint) {
         fingerEnd = point
         liftTime = ProcessInfo.processInfo.systemUptime
+        if let key = fingerKey, key.confirmsEnglish {
+            // A delayed synthesized click must not hit the new Return key.
+            // Direct touches still go through KeyTouch without a delay.
+            confirmedArea = key.convert(key.bounds,to:nil)
+            confirmedAt = liftTime
+        }
         fingerKey = nil
     }
-    fileprivate func isTouchEcho(_ point:NSPoint) -> Bool {
+    fileprivate func isTouchEcho(_ point:NSPoint,now:TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
         if fingerKey != nil { return true }
-        guard ProcessInfo.processInfo.systemUptime-liftTime < 0.12 else { return false }
+        if now-confirmedAt < 0.5 && confirmedArea.contains(point) { return true }
+        guard now-liftTime < 0.12 else { return false }
         return [fingerOrigin,fingerEnd].contains { hypot(point.x-$0.x,point.y-$0.y) <= 22 }
     }
     override func sendEvent(_ event:NSEvent) {
@@ -740,6 +750,14 @@ final class Pad: NSView {
     var applyAppearance: () -> Void = {}
     private(set) var settings = false
     private var confirming = false
+    private var englishSettings = false
+    private lazy var english = EnglishInput(directory:Bundle.main.resourceURL!,preferences:defaults)
+    private var englishOptions = [EnglishInput.Choice]()
+    private var confirmedReturnCode:UInt16?
+    private var firstEnglishChoice:EnglishInput.Choice? {
+        guard mode == .english, pageView == .keys, !settings, !active else { return nil }
+        return englishOptions.first
+    }
     private var previousWord = ""
     private var suggestions: [String] {
         mode == .chinese ? composer.lexicon.predict(after:previousWord,context:composer.predictionContext) : []
@@ -771,7 +789,20 @@ final class Pad: NSView {
     private weak var stripPan:ScrollSurface?
     private weak var menuRows:CandidateRows?
     private var menuTerms:[Term] { singlesOnly ? composer.terms.filter { $0.text.count == 1 } : composer.terms }
-    private var shift = false
+    private enum ShiftState {
+        case off, once, locked
+        var symbol:String {
+            switch self {
+            case .off: return "shift"
+            case .once: return "shift.fill"
+            case .locked: return "capslock.fill"
+            }
+        }
+        mutating func consumeOnce() {
+            if self == .once { self = .off }
+        }
+    }
+    private var shift = ShiftState.off
     private enum Page { case keys, layouts, faces, shelf }
     private var pageView = Page.keys
     private var full:Bool {
@@ -803,7 +834,13 @@ final class Pad: NSView {
         set { defaults.set(newValue,forKey:"Traditional") }
     }
     private enum Mode { case chinese, number, punctuation, english }
-    private var mode = Mode.chinese
+    private var mode = Mode.chinese {
+        didSet {
+            if oldValue == .english { english.clear(); englishOptions = [] }
+            if mode == .chinese { shift = .off }
+            else { shift.consumeOnce() }
+        }
+    }
     private var baseMode = Mode.chinese
     private var symbolGroup = 0
     private var symbolOffset:CGFloat = 0
@@ -851,8 +888,8 @@ final class Pad: NSView {
     override func draw(_ dirtyRect: NSRect) {
         if settings {
             if sizeDraft != nil { return }
-            for row in 0..<4 {
-                fill(NSRect(x:14,y:49+row*64,width:428,height:56),color(0x333333),10)
+            for y in [49,113,217,270] {
+                fill(NSRect(x:14,y:y,width:428,height:y < 217 ? 56 : 47),color(0x333333),10)
             }
             return
         }
@@ -915,7 +952,7 @@ final class Pad: NSView {
         }
         if !alternate.isEmpty && !b.tapOnly {
             b.secondary = { [weak self] in
-                self?.shift = false
+                self?.shift.consumeOnce()
                 self?.output(alternate)
             }
             b.toolTip = (upper.isEmpty ? "上滑输入 " : "上滑或长按输入 ") + alternate
@@ -977,7 +1014,9 @@ final class Pad: NSView {
                 guard let self else { return }
                 // Wait until lift to replace the prediction strip so the key
                 // keeps receiving every step of the same drag.
-                if !self.blocksKeyGestures && self.editStatus == .sent && !self.previousWord.isEmpty {
+                if !self.blocksKeyGestures && self.editStatus == .sent &&
+                    (!self.previousWord.isEmpty || (self.mode == .english && self.english.hasContext)) {
+                    if self.mode == .english { self.english.clear() }
                     self.previousWord = ""
                     self.render()
                 } else if hadNotice || self.editStatus != .sent { self.render() }
@@ -985,6 +1024,8 @@ final class Pad: NSView {
         }
     }
     private func renderKeys() {
+        englishOptions = mode == .english && editStatus == .sent && returnStatus == .sent
+            ? english.choices(locked:shift == .locked,shifted:shift == .once) : []
         if mode == .punctuation { renderSymbols(); return }
         if editStatus != .sent && !active {
             renderKeyNotice(editStatus,action:editAction)
@@ -992,6 +1033,8 @@ final class Pad: NSView {
             renderKeyNotice(returnStatus,action:"回车")
         } else if active {
             renderCandidates()
+        } else if !englishOptions.isEmpty {
+            renderEnglish(englishOptions)
         } else if !suggestions.isEmpty {
             renderPredictions()
         } else if revision != nil {
@@ -1029,12 +1072,14 @@ final class Pad: NSView {
     }
 
     private func openSettings() {
+        englishSettings = mode == .english || ((mode == .number || mode == .punctuation) && baseMode == .english)
+        confirming = false
         composer.breakContext()
         pageView = .keys; sizeDraft = nil; settings = true; render()
     }
     private func switchMode(_ nextMode:Mode) {
         composer.breakContext()
-        previousWord = ""; shift = false
+        previousWord = ""
         returnStatus = .sent
         if mode == nextMode {
             mode = nextMode == .english ? .chinese : baseMode
@@ -1094,6 +1139,15 @@ final class Pad: NSView {
         }
     }
 
+    private func tapShift() {
+        switch shift {
+        case .off: shift = .once
+        case .once: shift = mode == .english ? .locked : .off
+        case .locked: shift = .off
+        }
+        render()
+    }
+
     private func renderQwerty() {
         // Keep the same key centres across languages and when candidates appear.
         let pinyin = mode == .chinese
@@ -1103,21 +1157,27 @@ final class Pad: NSView {
         for (row,pair) in rows.enumerated() {
             let start:CGFloat = row == 0 ? 5 : row == 1 ? 27.5 : 72
             for (i,pair) in zip(pair.0,pair.1).enumerated() {
-                let value = shift ? pair.0.uppercased() : String(pair.0)
+                let value = shift == .off ? String(pair.0) : pair.0.uppercased()
                 button(value,start+CGFloat(i)*45.1,y+CGFloat(row)*step,39,59,cap,ink,25,
                        upper:String(pair.1),raised:true) { pad in
-                    let compose = pinyin && !pad.shift
-                    pad.shift = false
-                    if compose { pad.typeLetter(value) } else { pad.output(value) }
+                    let compose = pinyin && pad.shift == .off
+                    pad.shift.consumeOnce()
+                    if compose { pad.typeLetter(value) } else { pad.output(value,englishKey:!pinyin) }
                 }
             }
         }
         if pinyin && active {
             button("分词",5,y+step*2,55,59,side,ink,16,raised:true) { $0.separate() }
         } else {
-            button("大写",5,y+step*2,55,59,side,shift ? mint : ink,21,
-                   icon:shift ? "shift.fill" : "shift",raised:true,enabled:revision == nil) { p in
-                p.shift.toggle(); p.render()
+            let key = button("大写",5,y+step*2,55,59,side,shift == .off ? ink : mint,21,
+                             icon:shift.symbol,raised:true,enabled:revision == nil) { $0.tapShift() }
+            if !pinyin {
+                switch shift {
+                case .off: key.toolTip = "轻点让下一个字母大写"
+                case .once: key.toolTip = "再点一次锁定大写"
+                case .locked: key.toolTip = "大写已锁定，轻点解除"
+                }
+                key.setAccessibilityHelp(key.toolTip)
             }
         }
         mountBackspace(NSRect(x:396,y:y+step*2,width:55,height:59))
@@ -1126,10 +1186,14 @@ final class Pad: NSView {
         button("表情",72,bottom,39,59,side,ink,21,icon:"face.smiling",raised:true,enabled:revision == nil) { $0.show(.faces) }
         let period = pinyin ? "。" : "."
         button(period,117,bottom,39,59,cap,ink,25,upper:pinyin ? "，" : ",",raised:true,enabled:revision == nil) { pad in
-            pad.shift = false
+            pad.shift.consumeOnce()
             pad.output(period)
         }
         let space = button("空格",162,bottom,142,59,cap,muted,20,icon:"space",raised:true) { $0.space() }
+        if let choice = firstEnglishChoice {
+            space.toolTip = "输入首选词 " + choice.title
+            space.setAccessibilityHelp(space.toolTip)
+        }
         if blocksKeyGestures {
             space.tapOnly = true
             space.enableDirectTouch()
@@ -1187,7 +1251,7 @@ final class Pad: NSView {
 
     private func mountBackspace(_ frame:NSRect) {
         backspace.frame = frame
-        let canClear = pageView == .keys && mode != .punctuation && (active || !suggestions.isEmpty)
+        let canClear = pageView == .keys && mode != .punctuation && (active || !suggestions.isEmpty || !englishOptions.isEmpty)
         backspace.clearCandidates = canClear ? { [weak self] in self?.retype() } : nil
         backspace.toolTip = canClear ? "退格 · 左滑清空候选 · 按住连续删除" : "退格 · 按住连续删除"
         backspace.setAccessibilityHelp(backspace.toolTip)
@@ -1233,17 +1297,31 @@ final class Pad: NSView {
     }
 
     private func returnButton(x:CGFloat,y:CGFloat,width:CGFloat,height:CGFloat) {
+        if firstEnglishChoice != nil {
+            // Bind the action when rendering. Even a second callback from this
+            // control can never send Return after the candidate strip closes.
+            let literal = button("回车",x,y,width,height,side,mint,18,legend:"原文",raised:true) {
+                $0.confirmEnglish()
+            }
+            literal.confirmsEnglish = true
+            literal.toolTip = "仅保留已输入的字母，不发送回车"
+            literal.setAccessibilityHelp(literal.toolTip)
+            return
+        }
         let name = active ? "确定" : "回车"
         let b = button(name,x,y,width,height,side,ink,18,raised:true,enabled:revision == nil || highlighted != nil) { p in
             if p.active { p.space(); return }
-            if p.demo || p.draft != nil { p.enter(); return }
+            if p.firstEnglishChoice != nil || p.demo || p.draft != nil { p.enter(); return }
             p.previousWord = ""
+            if p.mode == .english { p.english.clear() }
             p.composer.breakContext()
             p.editStatus = .sent
             p.returnStatus = p.sendReturn()
             p.update()
         }
-        if !active { b.toolTip = draft != nil || demo ? "换行" : "相当于按 Return，聊天应用可能直接发送消息" }
+        if !active {
+            b.toolTip = draft != nil || demo ? "换行" : "相当于按 Return，聊天应用可能直接发送消息"
+        }
     }
     private func renderKeyNotice(_ result:ReturnKey.Result,action:String) {
         let needsAccess = result == .needsAccess
@@ -1364,23 +1442,35 @@ final class Pad: NSView {
                 p.applyAppearance(); p.render()
             }
         }
-        let lexicon = composer.lexicon
-        for i in 0...1 {
-            let y = CGFloat(177+i*64)
-            let flag = i == 0 ? lexicon.predictions : lexicon.learning
-            label(i == 0 ? "联想词" : "个人词频",28,y+6,170,15,ink,.medium)
-            let stats = "本机已记住 \(lexicon.learnedCount) 个词，含 \(lexicon.phraseCount) 个新词"
-            label(i == 0 ? "优先联想学过的短语和常用搭配" : stats,28,y+29,297,12,muted)
-            button(flag ? "已开启" : "已关闭",347,y+10,82,36,side,flag ? mint : muted,13) { p in
-                if i == 0 { lexicon.predictions.toggle() } else { lexicon.learning.toggle() }
+        for isEnglish in [false,true] {
+            let selected = englishSettings == isEnglish
+            button(isEnglish ? "英文词库" : "中文词库",isEnglish ? 232 : 14,176,210,35,
+                   selected ? color(0x25463D) : side,selected ? mint : ink,15) { p in
+                p.englishSettings = isEnglish; p.confirming = false; p.render()
+            }
+        }
+        let dictionary:ManagedDictionary = englishSettings ? english : composer.lexicon
+        let language = englishSettings ? "英文" : "中文"
+        let description = englishSettings ? "补全当前单词，推荐下一个词" : "推荐短语后半段和常用搭配"
+        let stats = "内置 \(dictionary.wordCount.formatted()) 词 · 已学 \(dictionary.learnedCount.formatted()) 词"
+            + (englishSettings ? "" : " · 新词 \(composer.lexicon.phraseCount.formatted())")
+        for isLearning in [false,true] {
+            let y:CGFloat = isLearning ? 270 : 217
+            let flag = isLearning ? dictionary.learning : dictionary.predictions
+            let title = isLearning ? "个人词频" : (englishSettings ? "补全与联想" : "联想词")
+            label(title,28,y+3,290,15,ink,.medium)
+            label(isLearning ? stats : description,28,y+24,310,12,muted)
+            button(language + title,347,y+5,82,37,side,flag ? mint : muted,13,legend:flag ? "已开启" : "已关闭") { p in
+                if isLearning { dictionary.learning.toggle() } else { dictionary.predictions.toggle() }
                 p.confirming = false; p.render()
             }
         }
-        button(confirming ? "确认清除" : "清除个人词频",14,307,210,38,side,color(0xFF9999),14) { p in
-            if p.confirming { lexicon.forget() }
+        let clearTitle = (confirming ? "确认清除" : "清除") + language + "词频"
+        button(clearTitle,14,324,210,36,side,color(0xFF9999),14) { p in
+            if p.confirming { dictionary.forget() }
             p.confirming.toggle(); p.render()
         }
-        button(confirming ? "取消" : "还原大小与透明度",232,307,210,38,side,ink,14) { p in
+        button(confirming ? "取消" : "还原大小与透明度",232,324,210,36,side,ink,14) { p in
             if p.confirming { p.confirming = false }
             else { p.zoom = 100; p.opacity = 100; p.applyAppearance() }
             p.render()
@@ -1390,7 +1480,8 @@ final class Pad: NSView {
             button("文本编辑",14,395,210,48,side,mint,15) { $0.openExample(web:false) }
             button("浏览器",232,395,210,48,side,mint,15) { $0.openExample(web:true) }
         } else {
-            label("点格九键  0.4.24    ·    离线词库  \(lexicon.wordCount.formatted())  词",20,357,330,12,muted)
+            label("点格九键  0.4.30",20,367,125,12,muted)
+            label("仅清除" + language + "学习记录",309,367,127,12,muted,trailing:true)
         }
     }
     private func openExample(web:Bool) {
@@ -1590,6 +1681,46 @@ final class Pad: NSView {
         }
         render()
     }
+    private func renderEnglish(_ options:[EnglishInput.Choice]) {
+        let completions = options.contains { !$0.nextWord }
+        let predictions = options.contains { $0.nextWord }
+        let title = completions ? (predictions ? "英文补全与联想" : "英文补全") : "英文联想"
+        label(title,10,top+6,190,14,muted)
+        label("空格选首词 · 原文不发送",205,top+7,238,13,muted,trailing:true)
+        let widths = options.map { item in
+            let width = (item.title as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:19,weight:.medium)]).width
+            return max(55,ceil(width)+28)
+        }
+        let row = strip(NSRect(x:5,y:top+30,width:395,height:42),widths) { p,i,x in
+            let choice = options[i]
+            let key = p.button(choice.title,x,0,widths[i]-6,41,i == 0 ? cap : side,i == 0 ? mint : ink,19,detached:true) { pad in
+                pad.chooseEnglish(choice)
+            }
+            key.setAccessibilityHelp(choice.nextWord ? "输入下一词" : "补全当前单词")
+            return [key]
+        }
+        let pan = ScrollSurface(row,horizontal:true)
+        addSubview(pan)
+        stripPan = pan
+        button("关闭联想",403,top+30,48,42,.clear,muted,16,icon:"xmark") { p in
+            p.confirmEnglish()
+        }.enableDirectTouch()
+    }
+
+    private func confirmEnglish() {
+        // Each typed letter was already committed. Do not insert it twice.
+        guard firstEnglishChoice != nil else { return }
+        english.clear()
+        update()
+    }
+
+    private func chooseEnglish(_ choice:EnglishInput.Choice) {
+        english.accept(choice)
+        shift.consumeOnce()
+        commit(choice.insertion)
+        update()
+    }
+
     private func renderPredictions() {
         label("联想",6,top+5,240,15,muted)
         var x:CGFloat = 5
@@ -1610,11 +1741,12 @@ final class Pad: NSView {
 
     func reset() {
         (window as? PadPanel)?.fingerKey?.cancelTouch()
+        confirmedReturnCode = nil
         backspace.stop()
         editStatus = .sent
         draft = nil; draftIndex = nil; revision = nil
         pageView = .keys; clearing = false; baseMode = .chinese; returnStatus = .sent
-        composer.clear(); mode = .chinese; previousWord = ""; shift = false
+        composer.clear(); mode = .chinese; previousWord = ""
         sizeDraft = nil; settings = false; confirming = false; update()
     }
     private func update(retainReadingOffset:Bool = false, keepMenu:Bool = false) {
@@ -1676,9 +1808,16 @@ final class Pad: NSView {
         if !composer.code.isEmpty { commit(composer.segments(for:nil).map(\.text).joined()) }
         composer.clear()
     }
-    private func output(_ value:String) {
+    private func output(_ value:String,englishKey:Bool = false) {
         if revision != nil { return }
-        finish(); previousWord = ""; commit(value); update()
+        finish(); previousWord = ""
+        if mode == .english {
+            // Only track letters and spaces tapped on this keyboard, never pasted text.
+            if !englishKey { english.clear() }
+            else if value == " " { english.space() }
+            else { english.type(value) }
+        }
+        commit(value); update()
     }
     private func choose(_ term:Term) {
         if let revision {
@@ -1699,22 +1838,26 @@ final class Pad: NSView {
         else { previousWord = ""; mode = .chinese; composer.digit(key); update() }
     }
     private func space() {
-        if let first = highlighted { choose(first) }
+        if let choice = firstEnglishChoice { chooseEnglish(choice) }
+        else if let first = highlighted { choose(first) }
         else if active { enter() }
-        else { output(" ") }
+        else { output(" ",englishKey:mode == .english) }
     }
     private func enter() {
+        if firstEnglishChoice != nil { confirmEnglish(); return }
         if revision != nil { if let term = highlighted { choose(term) }; return }
         if composer.code.isEmpty { output("\n") } else { finish(); update() }
     }
     private func retype() {
+        if mode == .english { english.clear() }
         previousWord = ""
         composer.clear()
         update()
     }
     private func delete() {
         composer.breakContext()
-        let hadPredictions = !previousWord.isEmpty
+        let editingEnglish = mode == .english && english.hasContext
+        let hadPredictions = !previousWord.isEmpty || editingEnglish
         previousWord = ""
         if !composer.code.isEmpty { composer.backspace() }
         else if revision != nil { backspace.stop(); cancelRevision(); return }
@@ -1731,10 +1874,20 @@ final class Pad: NSView {
             // Once the prediction row has been cleared the panel is unchanged.
             if !hadPredictions && !expanded && !hadNotice && editStatus == .sent { return }
         }
+        if editingEnglish && editStatus == .sent { english.backspace() }
         update(keepMenu:true)
     }
     func handle(_ event:NSEvent) -> Bool {
         guard event.type == .keyDown else { return false }
+        if event.keyCode == 36 || event.keyCode == 76 {
+            if event.isARepeat && confirmedReturnCode == event.keyCode { return true }
+            confirmedReturnCode = nil
+            if firstEnglishChoice != nil && event.modifierFlags.intersection([.command,.control,.option,.shift]).isEmpty {
+                confirmedReturnCode = event.keyCode
+                confirmEnglish()
+                return true
+            }
+        }
         let editing = draft != nil || revision != nil
         if !event.modifierFlags.intersection([.command,.control]).isEmpty { return false }
         if !event.modifierFlags.intersection([.option,.shift]).isEmpty {
@@ -1790,7 +1943,7 @@ final class Pad: NSView {
         switch event.keyCode {
         case 51 where active || demo || draft != nil || revision != nil: delete()
         case 53 where active || demo || draft != nil || revision != nil: reset()
-        case 49 where active || demo || draft != nil || revision != nil: space()
+        case 49 where active || firstEnglishChoice != nil || demo || draft != nil || revision != nil: space()
         case 36,76: guard active || demo || draft != nil || revision != nil else { return false }; enter()
         case 123 where active: page(false)
         case 124 where active: page(true)
@@ -1867,7 +2020,7 @@ private extension Pad {
             let b = button(options[i],x,top+102,102,91,.clear,selected ? mint : muted,13) { p in
                 if i == 2 { p.openSettings(); return }
                 if p.full != (i == 1) { p.composer.clear() }
-                p.full = i == 1; p.mode = .chinese; p.shift = false; p.previousWord = ""; p.pageView = .keys; p.update()
+                p.full = i == 1; p.mode = .chinese; p.previousWord = ""; p.pageView = .keys; p.update()
             }
             b.radius = 16
             b.symbol = ["square.grid.3x3.fill","keyboard.fill","keyboard.badge.ellipsis"][i]
@@ -2082,7 +2235,7 @@ extension Pad {
         gesture("q",rise:0)
         gesture("a",rise:1,duration:0.5)
         click("大写"); gesture("Z")
-        precondition(client.string == "2081-,q-@" && !shift)
+        precondition(client.string == "2081-,q-@" && shift == .off)
         click("中英切换")
         for scale in [70,140,100] {
             zoom = scale; applyAppearance()
@@ -2226,6 +2379,69 @@ extension Pad {
             if blocked { precondition(!b.showingChoices) }
             b.finishTouch(at:end,time:time+held)
         }
+        click("中英切换")
+        func fingerTap(_ name:String) { finger(name,rise:0,held:0.06) }
+        fingerTap("大写"); fingerTap("A"); fingerTap("b")
+        precondition(client.string == "Ab" && shift == .off)
+        fingerTap("大写")
+        RunLoop.main.run(until:Date(timeIntervalSinceNow:1.0))
+        precondition(shift == .once && key("大写").symbol == "shift.fill")
+        fingerTap("大写")
+        precondition(shift == .locked && key("大写").symbol == "capslock.fill")
+        shot("system-english-locked")
+        fingerTap("H"); fingerTap("I"); fingerTap("回车")
+        precondition(englishOptions.isEmpty && client.string == "AbHI" && shift == .locked)
+        fingerTap("空格"); fingerTap("Q")
+        finger("A",rise:32); fingerTap("."); fingerTap("Z")
+        precondition(client.string == "AbHI Q-.Z" && shift == .locked)
+        fingerTap("123"); fingerTap("0"); fingerTap("ABC"); fingerTap("X")
+        click("关闭联想"); click("常用符号"); click("返回"); fingerTap("Y")
+        fingerTap("大写"); fingerTap("a")
+        precondition(client.string == "AbHI Q-.Z0XYa" && shift == .off)
+        fingerTap("回车"); fingerTap("大写"); fingerTap("空格"); fingerTap("大写")
+        precondition(shift == .locked)
+        fingerTap("大写")
+        precondition(shift == .off)
+        fingerTap("大写"); fingerTap("大写")
+        precondition(shift == .locked)
+        fingerTap("中英切换"); click("中英切换")
+        precondition(shift == .off && key("大写").symbol == "shift")
+        click("中英切换")
+        client.string = ""; reset()
+        print("English Shift single use, delayed second tap, lock, unlock and language reset PASS")
+        click("中英切换")
+        for c in "hel" { fingerTap(String(c)) }
+        let savedReturn = sendReturn
+        var returns = 0
+        sendReturn = { returns += 1; return .sent }
+        let literal = key("回车")
+        precondition(literal.legend == "原文" && literal.confirmsEnglish)
+        let point = literal.convert(NSPoint(x:literal.bounds.midX,y:literal.bounds.midY),to:nil)
+        fingerTap("回车")
+        // Even delayed callbacks on the old button must not send the new key.
+        literal.run()
+        let now = ProcessInfo.processInfo.systemUptime
+        precondition(panel.isTouchEcho(point,now:now+0.25))
+        precondition(!panel.isTouchEcho(point,now:now+0.6))
+        precondition(client.string == "hel" && firstEnglishChoice == nil && returns == 0)
+        precondition(!key("回车").confirmsEnglish)
+        fingerTap("回车")
+        precondition(returns == 1 && client.string == "hel")
+        fingerTap("空格")
+        precondition(client.string == "hel ")
+        for c in "hel" { fingerTap(String(c)) }
+        fingerTap("空格")
+        precondition(client.string == "hel hello" && firstEnglishChoice?.title == "world")
+        fingerTap("空格")
+        precondition(client.string == "hel hello world")
+        fingerTap("回车")
+        precondition(client.string == "hel hello world" && firstEnglishChoice == nil && returns == 1)
+        fingerTap("回车")
+        precondition(returns == 2)
+        sendReturn = savedReturn
+        client.string = ""; reset()
+        print("English touch Space accepts first completion and next word, Return keeps literal text PASS")
+
         // A short upward drift is a tap, even on the smallest layout.
         for scale in [70,100,140] {
             zoom = scale; applyAppearance()
@@ -2410,6 +2626,13 @@ extension Pad {
             key.finishTouch(at:pt,time:start+0.1)
         }
         click("设置"); shot("system-settings")
+        tap("英文词库"); tap("英文补全与联想")
+        precondition(!english.predictions && composer.lexicon.predictions)
+        tap("英文补全与联想"); tap("清除英文词频"); tap("中文词库")
+        precondition(!confirming && english.predictions)
+        tap("中文个人词频"); tap("中文个人词频")
+        precondition(composer.lexicon.learning)
+        print("Direct touch on dictionary tabs, switches and cancellation PASS")
         tap("自定义"); shot("system-size")
         tap("小号"); tap("取消")
         precondition(sizing.custom == nil && window.frame == frame)
@@ -2497,6 +2720,80 @@ extension Pad {
             else { key.moveTouch(to:point,time:start+0.04*Double(i+1)) }
         }
         precondition(!key.touching && !key.showingChoices)
+    }
+    private func testEnglish(_ client:NSTextView) {
+        let originalErase = erase, originalMove = sendCursor
+        defer {
+            erase = originalErase; sendCursor = originalMove
+            client.string = ""; reset()
+        }
+        func first() {
+            let surface = stripPan!
+            let pt = NSPoint(x:26,y:20)
+            let time = ProcessInfo.processInfo.systemUptime
+            surface.startTouch(at:pt,time:time)
+            surface.finishTouch(at:pt,time:time+0.1)
+        }
+        client.string = ""; reset(); click("中英切换")
+        click("大写"); click("H"); click("e"); click("l")
+        precondition(client.string == "Hel" && !blocksKeyGestures)
+        shot("system-english-complete")
+        let bar = stripPan!
+        let t = ProcessInfo.processInfo.systemUptime
+        bar.startTouch(at:NSPoint(x:300,y:20),time:t)
+        bar.moveTouch(to:NSPoint(x:120,y:20),time:t+0.4)
+        bar.finishTouch(at:NSPoint(x:120,y:20),time:t+0.7)
+        precondition(bar.offset > 0 && client.string == "Hel")
+        bar.move(to:0)
+        first()
+        precondition(client.string == "Hello")
+        shot("system-english-predict")
+        first()
+        precondition(client.string == "Hello world")
+        erase = { client.deleteBackward(nil); return .sent }
+        click("退格")
+        precondition(client.string == "Hello worl" && englishOptions.first?.title == "world")
+        first(); click(".")
+        precondition(client.string == "Hello world." && englishOptions.isEmpty)
+        click("大写"); click("大写")
+        for c in "GOOD" { click(String(c)) }
+        click("空格")
+        precondition(client.string == "Hello world.GOOD MORNING" && shift == .locked)
+        click("大写"); click(".")
+        for c in "hel" { click(String(c)) }
+        click("关闭联想")
+        precondition(client.string.hasSuffix(".hel") && !english.hasContext)
+        click("a")
+        sendCursor = { _ in .sent }
+        horizontal("b",[-45])
+        precondition(englishOptions.isEmpty && !english.hasContext)
+        let zh = composer.lexicon
+        let zhCount = zh.learnedCount, enCount = english.learnedCount
+        precondition(zhCount > 0 && enCount > 0)
+        click("设置"); shot("system-settings-english")
+        click("英文补全与联想"); click("英文个人词频")
+        precondition(zh.predictions && zh.learning && !english.predictions && !english.learning)
+        click("完成"); click("h"); click("e")
+        precondition(englishOptions.isEmpty && !english.hasContext)
+        click("设置"); click("英文补全与联想"); click("英文个人词频")
+        click("清除英文词频"); click("中文词库")
+        precondition(!confirming && english.learnedCount == enCount)
+        click("中文联想词"); click("中文个人词频")
+        precondition(!zh.predictions && !zh.learning && english.predictions && english.learning)
+        click("完成"); click("h"); click("e"); click("l")
+        precondition(!englishOptions.isEmpty && english.hasContext)
+        click("中英切换")
+        precondition(englishOptions.isEmpty && !english.hasContext)
+        click("设置"); click("中文联想词"); click("中文个人词频")
+        shot("system-settings-chinese")
+        click("英文词库"); click("清除英文词频"); click("确认清除英文词频")
+        precondition(english.learnedCount == 0 && zh.learnedCount == zhCount)
+        click("中文词库"); click("清除中文词频"); click("取消")
+        precondition(zh.learnedCount == zhCount)
+        click("清除中文词频"); click("确认清除中文词频"); click("完成")
+        precondition(zh.learnedCount == 0 && zh.learning && zh.predictions)
+        print("Dictionary tabs, independent toggles, confirmation and scoped clear PASS")
+        print("English touch strip, suffix commit, next word, spacing, deletion, caps lock and gestures PASS")
     }
     private func testCursor(_ client:NSTextView) {
         let old = sendCursor
@@ -2633,11 +2930,12 @@ extension Pad {
         testRetypeSwipe(client)
         testCharacterStrip(client)
         testSwipes(client)
+        testEnglish(client)
         testCursor(client)
         testNativeEditing()
-        func physical(_ chars:String,_ keyCode:UInt16 = 0) {
+        func physical(_ chars:String,_ keyCode:UInt16 = 0,repeating:Bool = false) {
             let event = NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],timestamp:0,windowNumber:0,
-                context:nil,characters:chars,charactersIgnoringModifiers:chars,isARepeat:false,keyCode:keyCode)!
+                context:nil,characters:chars,charactersIgnoringModifiers:chars,isARepeat:repeating,keyCode:keyCode)!
             precondition(handle(event))
         }
         shot("system-idle")
@@ -2661,6 +2959,12 @@ extension Pad {
         click("中英切换")
         shot("system-english")
         let englishLayout = qwertyGeometry()
+        for c in "hel" { click(String(c)) }
+        physical(" ",49)
+        precondition(client.string.hasSuffix("hello"))
+        physical("\r",36)
+        physical("\r",36,repeating:true)
+        precondition(firstEnglishChoice == nil && received == 1 && client.string.hasSuffix("hello"))
         click("大写"); click("H"); click("i")
         click("q",held:0.5); click("z",held:0.5); click(".",held:0.5); click(".")
         precondition(client.string.hasSuffix("Hi1@,."))
@@ -2694,6 +2998,8 @@ extension Pad {
         shot("system-full-idle")
         click("中英切换"); precondition(qwertyGeometry() == englishLayout)
         click("中英切换"); click("123"); click("拼音")
+        click("大写"); click("大写")
+        precondition(shift == .off)
         click("大写"); click("A"); click("。"); click("。",held:0.5)
         gesture("a",rise:32)
         precondition(client.string == "A。，-" && !active)
@@ -2926,7 +3232,9 @@ extension Pad {
         commit("末"); precondition(sample == "甲乙末")
         update(); click("清空")
         shot("idle")
-        click("中英切换"); click("a"); click("回车"); click("b")
+        click("中英切换"); click("a"); click("回车")
+        precondition(sample == "a" && firstEnglishChoice == nil)
+        click("回车"); click("b")
         precondition(sample == "a\nb" && !Keyboard.shared.collapsed)
         click("退格"); click("退格"); click("退格"); click("中英切换")
         precondition(sample.isEmpty)

@@ -273,3 +273,97 @@ precondition(state.code == "64men" && state.terms.first?.text == "你们")
 precondition(state.take(state.terms.first(where:{$0.text == "你"})!) == "你")
 precondition(state.code == "men" && state.breaks.isEmpty)
 print("Full pinyin, separation and correction PASS")
+
+func testEnglish() {
+    let name = "local.diange.english." + UUID().uuidString
+    let prefs = UserDefaults(suiteName:name)!
+    defer { prefs.removePersistentDomain(forName:name) }
+    let directory = URL(fileURLWithPath:"Resources",isDirectory:true)
+    func load() -> EnglishInput { EnglishInput(directory:directory,preferences:prefs) }
+    var en = load()
+    func type(_ text:String) {
+        for letter in text {
+            if letter == " " { en.space() } else { en.type(String(letter)) }
+        }
+    }
+    func options(locked:Bool = false) -> [EnglishInput.Choice] {
+        en.choices(locked:locked,shifted:false)
+    }
+    precondition(en.wordCount > 46000 && options().isEmpty)
+    type("Hel")
+    let hello = options().first!
+    precondition(hello.title == "Hello" && hello.insertion == "lo")
+    en.learning = false
+    en.accept(hello)
+    precondition(options().first?.insertion == " world")
+    en.space()
+    precondition(options().first?.insertion == "world" && en.learnedCount == 0)
+    type("w")
+    precondition(options().first?.insertion == "orld")
+    en.backspace(); en.backspace()
+    precondition(options().first?.insertion == " world")
+    en.clear(); type("HEL")
+    precondition(options(locked:true).first?.title == "HELLO")
+    en.clear(); type("thank")
+    precondition(options().first?.insertion == " you")
+    en.learning = true
+    en.clear(); type("good ")
+    precondition(options().first?.title == "morning")
+    type("evening ")
+    en = load()
+    type("good ")
+    precondition(options().first?.title == "evening")
+    en.learning = false
+    precondition(options().first?.title == "morning")
+    en.learning = true
+    en.clear(); type("hel")
+    en.accept(options().first { $0.title == "help" }!)
+    en = load(); type("hel")
+    precondition(options().first?.title == "help")
+    en.forget(); en = load(); type("hel")
+    precondition(options().first?.title == "hello" && en.learnedCount == 0)
+    en.clear(); type("qweqqweqqweq ")
+    precondition(!en.hasContext && en.learnedCount == 0)
+    print("English offline vocabulary, suffixes, casing, boundaries, ranking, persistence and erase PASS")
+}
+testEnglish()
+
+func testSeparateDictionaries() throws {
+    let name = "local.diange.dictionaries." + UUID().uuidString
+    let prefs = UserDefaults(suiteName:name)!
+    defer { prefs.removePersistentDomain(forName:name) }
+    func chinese() throws -> Lexicon { try Lexicon(file:file,preferences:prefs) }
+    func english() -> EnglishInput { EnglishInput(directory:file.deletingLastPathComponent(),preferences:prefs) }
+    prefs.set(false,forKey:"Learn")
+    prefs.set(false,forKey:"Predict")
+    let zh = try chinese()
+    precondition(!zh.learning && !zh.predictions)
+    zh.learning = true; zh.predictions = true
+    zh.remember(maple)
+    let en = english()
+    precondition(!en.learning && !en.predictions && zh.learnedCount == 1)
+    en.type("h")
+    precondition(!en.hasContext)
+    en.predictions = true
+    for c in "hello" { en.type(String(c)) }
+    en.space()
+    precondition(en.learnedCount == 0)
+    en.learning = true
+    for c in "world" { en.type(String(c)) }
+    en.space()
+    en.predictions = false
+    zh.learning = false
+    let restored = try chinese()
+    let loaded = english()
+    precondition(!restored.learning && restored.predictions && restored.learnedCount == 1)
+    precondition(loaded.learning && !loaded.predictions && loaded.learnedCount == 1)
+    restored.forget()
+    precondition(english().learnedCount == 1)
+    restored.learning = true
+    restored.remember(maple)
+    loaded.forget()
+    let finalChinese = try chinese()
+    precondition(finalChinese.learnedCount == 1 && english().learnedCount == 0)
+    print("Separate dictionary switches, legacy defaults, persistence and scoped deletion PASS")
+}
+try testSeparateDictionaries()

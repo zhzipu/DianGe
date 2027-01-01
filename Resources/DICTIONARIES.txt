@@ -24,3 +24,18 @@ extended.dgx 由 Tools/extend_dictionary.py 生成。仅使用筛选出的词条
 • pypinyin 0.55.0，MIT，用于缺少注音的词条
   https://github.com/mozillazg/python-pinyin
   许可见 pypinyin-LICENSE.txt。
+
+英文离线词表 · 0.4.27
+
+• english.txt，46,720 个英文词条，独立使用 CC BY-SA 4.0 许可
+  来源为 Hermit Dave 的 FrequencyWords，基于 OpenSubtitles 2018。
+  https://github.com/hermitdave/FrequencyWords/blob/525f9b560de45753a5ea01069454e72e9aa541c6/content/2018/en/en_50k.txt
+  https://github.com/hermitdave/FrequencyWords/blob/525f9b560de45753a5ea01069454e72e9aa541c6/README.md
+  https://opus.nlpl.eu/OpenSubtitles2018.php
+  由 Tools/english.py 筛选英文字母词条、去重、统一小写、去掉词频数值，补充常用词和缩写并调整排序。
+  原词表和改编后的 english.txt 均适用 Creative Commons Attribution-ShareAlike 4.0 International。
+  https://creativecommons.org/licenses/by-sa/4.0/
+  https://creativecommons.org/licenses/by-sa/4.0/legalcode
+  输入法主体的许可限制不适用于此独立词表。
+
+• english-next.txt 为本项目手工整理的常用英文搭配，适用项目主体许可。

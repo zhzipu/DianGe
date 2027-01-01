@@ -74,7 +74,22 @@ private final class ExtendedWords {
     }
 }
 
-final class Lexicon {
+protocol ManagedDictionary: AnyObject {
+    var wordCount: Int { get }
+    var learnedCount: Int { get }
+    var learning: Bool { get set }
+    var predictions: Bool { get set }
+    func forget()
+}
+
+extension UserDefaults {
+    // Keep the pre-0.4.30 shared switches read-only so either dictionary can load first.
+    func dictionaryFlag(_ key:String, legacy:String) -> Bool {
+        (object(forKey:key) ?? object(forKey:legacy)) as? Bool ?? true
+    }
+}
+
+final class Lexicon: ManagedDictionary {
     private var extra:ExtendedWords?
     private var learnedExtra = [String:String]()
     var extraCount:Int { extra?.count ?? 0 }
@@ -106,12 +121,12 @@ final class Lexicon {
     // Row IDs are meaningful only within this bundled dictionary version.
     private let countKey = "WordCounts-20261228-1"
     var learning: Bool {
-        get { preferences?.object(forKey:"Learn") as? Bool ?? true }
-        set { preferences?.set(newValue, forKey:"Learn") }
+        get { preferences?.dictionaryFlag("ChineseLearn",legacy:"Learn") ?? true }
+        set { preferences?.set(newValue, forKey:"ChineseLearn") }
     }
     var predictions: Bool {
-        get { preferences?.object(forKey:"Predict") as? Bool ?? true }
-        set { preferences?.set(newValue, forKey:"Predict") }
+        get { preferences?.dictionaryFlag("ChinesePredict",legacy:"Predict") ?? true }
+        set { preferences?.set(newValue, forKey:"ChinesePredict") }
     }
 
     func forget() {
